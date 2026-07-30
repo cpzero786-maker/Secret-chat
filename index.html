@@ -1,0 +1,113 @@
+async function startWebRTC(isOfferer) {
+        pc = new RTCPeerConnection(configuration);
+
+        pc.onicecandidate = event => {
+            if (event.candidate) {
+                sendMessageToSignaling({ candidate: event.candidate });
+            }
+        };
+
+        if (isOfferer) {
+            pc.onnegotiationneeded = async () => {
+                try {
+                    const offer = await pc.createOffer();
+                    await pc.setLocalDescription(offer);
+                    sendMessageToSignaling({ sdp: pc.localDescription });
+                } catch (e) { console.error(e); }
+            };
+        }
+
+        pc.ontrack = event => {
+            document.getElementById('remoteVideo').srcObject = event.streams[0];
+            document.getElementById('status').innerText = "കണക്റ്റഡ്! സംഭാഷണം ആരംഭിക്കാം.";
+        };
+
+        // ഡാറ്റാ ചാനൽ (ടെക്സ്റ്റ് ചാറ്റിന് വേണ്ടി)
+        if (isOfferer) {
+            window.dataChannel = pc.createDataChannel('chat');
+            setupDataChannel(window.dataChannel);
+        } else {
+            pc.ondatachannel = event => {
+                window.dataChannel = event.channel;
+                setupDataChannel(window.dataChannel);
+            };
+        }
+
+        // സിഗ്നലിംഗ് സന്ദേശങ്ങൾ കൈകാര്യം ചെയ്യാൻ
+        room.on('data', (message, client) => {
+            if (client.id === drone.clientId) return;
+
+            if (message.sdp) {
+                pc.setRemoteDescription(new RTCSessionDescription(message.sdp)).then(() => {
+                    if (pc.remoteDescription.type === 'offer') {
+                        pc.createAnswer().then(answer => pc.setLocalDescription(answer)).then(() => {
+                            sendMessageToSignaling({ sdp: pc.localDescription });
+                        });
+                    }
+                });
+            } else if (message.candidate) {
+                pc.addIceCandidate(new RTCIceCandidate(message.candidate));
+            }
+        });
+    }
+
+    function sendMessageToSignaling(message) {
+        drone.publish({ room: observable-${roomHash}, message });
+    }
+
+    // ക്യാമറയും മൈക്കും പ്രവർത്തിപ്പിക്കാൻ
+    async function initMedia() {
+        if (!localStream) {
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+                document.getElementById('localVideo').srcObject = localStream;
+                localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+                
+                // തുടക്കത്തിൽ ഓഫ് ചെയ്തു വെക്കുക
+                localStream.getVideoTracks()[0].enabled = false;
+                localStream.getAudioTracks()[0].enabled = false;
+            } catch (e) {
+                alert('ക്യാമറ/മൈക്ക് അനുമതി ലഭിച്ചില്ല.');
+            }
+        }
+    }
+
+    async function toggleVideo() {
+        await initMedia();
+        isVideoOn = !isVideoOn;
+        localStream.getVideoTracks()[0].enabled = isVideoOn;
+        document.getElementById('videoBtn').innerText = isVideoOn ? "❌ വീഡിയോ ഓഫ് ചെയ്യുക" : "🎥 വീഡിയോ ഓൺ ചെയ്യുക";
+    }
+
+    async function toggleAudio() {
+        await initMedia();
+        isAudioOn = !isAudioOn;
+        localStream.getAudioTracks()[0].enabled = isAudioOn;
+        document.getElementById('audioBtn').innerText = isAudioOn ? "❌ ഓഡിയോ ഓഫ് ചെയ്യുക" : "🎤 ഓഡിയോ ഓൺ ചെയ്യുക";
+    }
+
+    // ചാറ്റ് സിസ്റ്റം
+    function setupDataChannel(channel) {
+        channel.onmessage = event => appendMessage('അവർ: ' + event.data);
+    }
+
+    function sendMessage() {
+        const input = document.getElementById('message-input');
+        const text = input.value.trim();
+        if (!text || !window.dataChannel) return;
+        
+        window.dataChannel.send(text);
+        appendMessage('ഞാൻ: ' + text);
+        input.value = '';
+    }
+
+    function appendMessage(text) {
+        const box = document.getElementById('chat-box');
+        box.innerHTML += <div>${text}</div>;
+        box.scrollTop = box.scrollHeight;
+    }
+
+    function checkEnter(e) { if (e.key === 'Enter') sendMessage(); }
+</script>
+</body>
+</html>
